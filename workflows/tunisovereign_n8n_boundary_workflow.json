@@ -1,0 +1,144 @@
+{
+  "name": "SoukElFallah-FairTrade Market Price Review",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "soukelfallah-price-review",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "2fbb3c9c-2b7c-4c64-9401-4cc85db5cc01",
+      "name": "Receive_Market_Price",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "webhookId": "soukelfallah-price-review"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://backend:8000/api/v1/market-price-review/",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ product: $json.body.product, current_price: $json.body.current_price, reference_price: $json.body.reference_price, alert_threshold_pct: $json.body.alert_threshold_pct || 20 }) }}",
+        "options": {}
+      },
+      "id": "342c35d3-68e9-4bf8-a002-413b39a9b861",
+      "name": "Evaluate_Price_Stability",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [500, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a3951266-5739-4a14-8f0d-e8ac720ba1e4",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "REVIEW_REQUIRED",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "80eebde1-651f-4d02-90ea-b49be87fd2af",
+      "name": "Price_Deviation_Alert_Gate",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [760, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ alert: true, ...$json }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "1252a552-d70e-48f1-a72e-e250ef14982e",
+      "name": "Return_Auditor_Review_Alert",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1020, 200]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ alert: false, ...$json }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "6bac9074-9f35-4f3f-904e-e8d553fdfe00",
+      "name": "Return_Monitoring_Result",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1020, 400]
+    }
+  ],
+  "connections": {
+    "Receive_Market_Price": {
+      "main": [
+        [
+          {
+            "node": "Evaluate_Price_Stability",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate_Price_Stability": {
+      "main": [
+        [
+          {
+            "node": "Price_Deviation_Alert_Gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Price_Deviation_Alert_Gate": {
+      "main": [
+        [
+          {
+            "node": "Return_Auditor_Review_Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return_Monitoring_Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Tunis"
+  },
+  "versionId": "c211fc1e-1e85-4be8-8c8d-4c1b6d59e5f1",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

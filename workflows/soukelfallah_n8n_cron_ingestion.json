@@ -1,0 +1,124 @@
+{
+  "name": "SoukElFallah-FairTrade Open-Data Ingestion (Cron 06:00)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 6 * * *"
+            }
+          ]
+        }
+      },
+      "id": "b93be3e2-4346-51c2-a401-fc43feb6819c",
+      "name": "Daily_0600_Cron",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        200,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [\n  { json: { name: 'Sfax', lat: 34.74, lon: 10.76 } },\n  { json: { name: 'Mahdia', lat: 35.5, lon: 11.06 } },\n  { json: { name: 'Kebili', lat: 33.7, lon: 8.97 } },\n  { json: { name: 'Beja', lat: 36.73, lon: 9.18 } }\n];"
+      },
+      "id": "ff13eade-233e-581f-bf43-88be0f6c187f",
+      "name": "Governorates",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.open-meteo.com/v1/forecast?latitude={{ $json.lat }}&longitude={{ $json.lon }}&daily=et0_fao_evapotranspiration,temperature_2m_max,precipitation_sum&timezone=Africa%2FTunis&forecast_days=1",
+        "options": {}
+      },
+      "id": "6d6acc27-33ec-5a84-8769-9a4d4fb0360e",
+      "name": "Open_Meteo_ET0",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        640,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://backend:8000/api/v1/external-signals/",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-N8N-Secret",
+              "value": "={{ $env.N8N_SHARED_SECRET }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ source: 'open-meteo', governorate: $('Governorates').item.json.name, payload: $json.daily }) }}",
+        "options": {}
+      },
+      "id": "0dd9a2b6-0b40-54b0-ac49-2ea268fcc811",
+      "name": "Post_To_Django",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        860,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Daily_0600_Cron": {
+      "main": [
+        [
+          {
+            "node": "Governorates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Governorates": {
+      "main": [
+        [
+          {
+            "node": "Open_Meteo_ET0",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Open_Meteo_ET0": {
+      "main": [
+        [
+          {
+            "node": "Post_To_Django",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "2521f074-8ee6-59cf-b094-8f3434a8ab32",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

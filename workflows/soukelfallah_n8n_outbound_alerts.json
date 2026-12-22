@@ -1,0 +1,229 @@
+{
+  "name": "SoukElFallah-FairTrade Outbound Alerts (Django webhook)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "soukelfallah-alerts",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "385aa8bf-16b0-5e2a-85a9-f6d737432fe0",
+      "name": "Receive_Django_Event",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        200,
+        300
+      ],
+      "webhookId": "soukelfallah-alerts"
+    },
+    {
+      "parameters": {
+        "jsCode": "const e = $input.first().json.body || {};\nlet message;\nif (e.event === 'critical_anomaly') {\n  message = `ALERTE ${e.severity} - ${e.governorate}: ${e.anomaly_type} sur ${e.node_code} (${e.product}). ` +\n            `Score IsolationForest ${e.isolation_forest_score}. Verification auditeur requise.`;\n} else {\n  message = `Recu on-chain valide - thread ${e.thread_id}, tx ${e.tx_hash}, bloc ${e.block_number} (${e.network_name}).`;\n}\nconst darja = e.event === 'critical_anomaly'\n  ? `Ya fellah (${e.governorate}): fama anomalie ${e.anomaly_type} fi ${e.node_code}. Isma3 el auditeur w raja3 el stock.`\n  : `Mabrouk: el commitment tsajjel on-chain, tx ${e.tx_hash}.`;\nreturn [{ json: { ...e, message, darja_message: darja } }];"
+      },
+      "id": "1a250c31-00ee-57b4-a79d-cfd335d8e6a5",
+      "name": "Format_Darja_Alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "45c349fd-4e0a-54d0-a55f-56c144303f42",
+              "leftValue": "={{ $json.event }}",
+              "rightValue": "critical_anomaly",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "145b2d41-fddb-5d70-9757-fd2b9572e8f8",
+      "name": "Is_Critical_Anomaly",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        640,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "REPLACE_WITH_TELEGRAM_CHAT_ID",
+        "text": "={{ $json.darja_message }}",
+        "additionalFields": {}
+      },
+      "id": "82f22f3f-83f2-5580-b58a-be001b24c1e6",
+      "name": "Telegram_Field_Operator",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        880,
+        200
+      ],
+      "disabled": true,
+      "notes": "Disabled until a Telegram credential is configured."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://sms-gateway.example.tn/send",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ to: 'FIELD_OPERATOR_PHONE', text: $json.darja_message }) }}",
+        "options": {}
+      },
+      "id": "d2c74778-e9ee-5b06-a507-c01c5548f60d",
+      "name": "SMS_Gateway_Webhook",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        320
+      ],
+      "disabled": true,
+      "notes": "Placeholder SMS gateway: enable after setting a real provider URL."
+    },
+    {
+      "parameters": {
+        "fromEmail": "alerts@soukelfallah.local",
+        "toEmail": "auditor@example.tn",
+        "subject": "=SoukElFallah - {{ $json.event }}",
+        "text": "={{ $json.message }}",
+        "options": {}
+      },
+      "id": "4d6a83bb-c1ff-5be7-bc42-c6bb459404d7",
+      "name": "Email_Regional_Auditor",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        880,
+        440
+      ],
+      "disabled": true,
+      "notes": "Disabled until SMTP credentials exist. Receipt audit slip (tx_hash) goes to the regional auditor."
+    },
+    {
+      "parameters": {},
+      "id": "f765e4f8-1cb8-5238-829f-4711a0751519",
+      "name": "Alert_Logged_Critical",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1120,
+        260
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "4bfc081e-d4d1-5293-89a3-49ee46c25fde",
+      "name": "Alert_Logged_Receipt",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        880,
+        600
+      ]
+    }
+  ],
+  "connections": {
+    "Receive_Django_Event": {
+      "main": [
+        [
+          {
+            "node": "Format_Darja_Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format_Darja_Alert": {
+      "main": [
+        [
+          {
+            "node": "Is_Critical_Anomaly",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is_Critical_Anomaly": {
+      "main": [
+        [
+          {
+            "node": "Telegram_Field_Operator",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "SMS_Gateway_Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Email_Regional_Auditor",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Alert_Logged_Receipt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram_Field_Operator": {
+      "main": [
+        [
+          {
+            "node": "Alert_Logged_Critical",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SMS_Gateway_Webhook": {
+      "main": [
+        [
+          {
+            "node": "Alert_Logged_Critical",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "72b24609-96c9-5889-921e-e198267d9703",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
