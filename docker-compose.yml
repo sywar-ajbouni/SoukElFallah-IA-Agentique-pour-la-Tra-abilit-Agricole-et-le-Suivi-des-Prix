@@ -1,0 +1,232 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tunisovereign_db}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-tunisovereign_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  anvil-blockchain:
+    image: ghcr.io/foundry-rs/foundry:stable
+    entrypoint: ["anvil", "--host", "0.0.0.0", "--port", "8545", "--block-time", "2"]
+    ports:
+      - "8545:8545"
+    healthcheck:
+      test: ["CMD", "cast", "chain-id", "--rpc-url", "http://localhost:8545"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  contract-deploy:
+    build: .
+    command: python -m contracts.ledger_client --deploy
+    environment:
+      WEB3_RPC_URL: http://anvil-blockchain:8545
+      CONTRACT_ADDRESS_FILE: /shared/contract_address
+    volumes:
+      - chain-shared:/shared
+    depends_on:
+      anvil-blockchain:
+        condition: service_healthy
+    restart: "no"
+
+  mcp-server:
+    build: .
+    command: python -m mcp_server.tunisovereign_mcp
+    environment:
+      MCP_TRANSPORT: streamable-http
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: 8001
+    expose:
+      - "8001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; s=socket.create_connection(('localhost', 8001), 3); s.close()"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build: .
+    command: sh -c "python manage.py migrate --noinput && python manage.py runserver 0.0.0.0:8000"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tunisovereign_db}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      ALLOWED_HOSTS: localhost,127.0.0.1,backend
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-replace-this-development-key-not-for-production-2026}
+      DEBUG: ${DEBUG:-True}
+      WEB3_RPC_URL: http://anvil-blockchain:8545
+      CONTRACT_ADDRESS: ${CONTRACT_ADDRESS:-}
+      AGENT_PRIVATE_KEY: ${AGENT_PRIVATE_KEY:-}
+      ANCHOR_SETTLEMENTS: ${ANCHOR_SETTLEMENTS:-true}
+      ONCHAIN_QUOTA_ENFORCEMENT: ${ONCHAIN_QUOTA_ENFORCEMENT:-true}
+      ALLOW_PUBLIC_CHAIN_TRANSACTIONS: ${ALLOW_PUBLIC_CHAIN_TRANSACTIONS:-false}
+      MCP_SERVER_URL: http://mcp-server:8001/mcp
+      REDIS_URL: redis://redis:6379/0
+      N8N_ALERT_WEBHOOK_URL: ${N8N_ALERT_WEBHOOK_URL:-http://n8n-boundary:5678/webhook/soukelfallah-alerts}
+      N8N_SHARED_SECRET: ${N8N_SHARED_SECRET:-}
+      LLM_PROVIDER: ${LLM_PROVIDER:-groq}
+      LANGGRAPH_POSTGRES_DSN: ${LANGGRAPH_POSTGRES_DSN:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-llama-3.3-70b-versatile}
+      CONTRACT_ADDRESS_FILE: /shared/contract_address
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.1}
+      PRODUCER_PAYOUT_ADDRESS: ${PRODUCER_PAYOUT_ADDRESS:-}
+      DEMO_WEI_PER_TND: ${DEMO_WEI_PER_TND:-1000000000}
+    ports:
+      - "8000:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+      mcp-server:
+        condition: service_healthy
+      anvil-blockchain:
+        condition: service_healthy
+      contract-deploy:
+        condition: service_completed_successfully
+    volumes:
+      - chain-shared:/shared
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health/', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  realtime-ws:
+    build: .
+    command: daphne -b 0.0.0.0 -p 8002 tunisovereign_project.asgi:application
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tunisovereign_db}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-replace-this-development-key-not-for-production-2026}
+      ALLOWED_HOSTS: localhost,127.0.0.1,realtime-ws
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "8002:8002"
+    depends_on:
+      backend:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  dashboard:
+    build: .
+    command: streamlit run dashboard/streamlit_command_center.py --server.port 8501 --server.address 0.0.0.0
+    environment:
+      TUNISOVEREIGN_API_URL: http://backend:8000
+      MCP_SERVER_URL: http://mcp-server:8001/mcp
+      WEB3_RPC_URL: http://anvil-blockchain:8545
+      CONTRACT_ADDRESS: ${CONTRACT_ADDRESS:-}
+      AGENT_PRIVATE_KEY: ${AGENT_PRIVATE_KEY:-}
+      ANCHOR_SETTLEMENTS: ${ANCHOR_SETTLEMENTS:-true}
+      ONCHAIN_QUOTA_ENFORCEMENT: ${ONCHAIN_QUOTA_ENFORCEMENT:-true}
+      ALLOW_PUBLIC_CHAIN_TRANSACTIONS: ${ALLOW_PUBLIC_CHAIN_TRANSACTIONS:-false}
+      CONTRACT_ADDRESS_FILE: /shared/contract_address
+    ports:
+      - "${DASHBOARD_PORT:-8501}:8501"
+    volumes:
+      - chain-shared:/shared
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  grpc-ingest:
+    build: .
+    command: sh -c "python -m grpc_tools.protoc -I./protos --python_out=./grpc_service --grpc_python_out=./grpc_service ./protos/tunisovereign.proto && python grpc_service/server.py"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tunisovereign_db}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      WEB3_RPC_URL: http://anvil-blockchain:8545
+      TELEMETRY_HMAC_SECRET: ${TELEMETRY_HMAC_SECRET:-}
+      MCP_SERVER_URL: http://mcp-server:8001/mcp
+      REDIS_URL: redis://redis:6379/0
+      N8N_ALERT_WEBHOOK_URL: ${N8N_ALERT_WEBHOOK_URL:-http://n8n-boundary:5678/webhook/soukelfallah-alerts}
+      N8N_SHARED_SECRET: ${N8N_SHARED_SECRET:-}
+      CONTRACT_ADDRESS: ${CONTRACT_ADDRESS:-}
+      AGENT_PRIVATE_KEY: ${AGENT_PRIVATE_KEY:-}
+      ANCHOR_SETTLEMENTS: ${ANCHOR_SETTLEMENTS:-true}
+      ONCHAIN_QUOTA_ENFORCEMENT: ${ONCHAIN_QUOTA_ENFORCEMENT:-true}
+      ALLOW_PUBLIC_CHAIN_TRANSACTIONS: ${ALLOW_PUBLIC_CHAIN_TRANSACTIONS:-false}
+      LLM_PROVIDER: ${LLM_PROVIDER:-groq}
+      LANGGRAPH_POSTGRES_DSN: ${LANGGRAPH_POSTGRES_DSN:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-llama-3.3-70b-versatile}
+      CONTRACT_ADDRESS_FILE: /shared/contract_address
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.1}
+      PRODUCER_PAYOUT_ADDRESS: ${PRODUCER_PAYOUT_ADDRESS:-}
+      DEMO_WEI_PER_TND: ${DEMO_WEI_PER_TND:-1000000000}
+    ports:
+      - "50051:50051"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; s=socket.create_connection(('localhost', 50051), 3); s.close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    depends_on:
+      redis:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+      mcp-server:
+        condition: service_healthy
+      anvil-blockchain:
+        condition: service_healthy
+      contract-deploy:
+        condition: service_completed_successfully
+    volumes:
+      - chain-shared:/shared
+
+  n8n-boundary:
+    image: docker.n8n.io/n8nio/n8n:1.76.1
+    environment:
+      - N8N_PORT=5678
+      - GENERIC_TIMEZONE=Africa/Tunis
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
+      - N8N_SHARED_SECRET=${N8N_SHARED_SECRET:-}
+    ports:
+      - "5678:5678"
+    volumes:
+      - ./workflows:/home/node/.n8n/workflows
+
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["llm"]
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama-models:/root/.ollama
+
+volumes:
+  ollama-models:
+  chain-shared:
